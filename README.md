@@ -33,16 +33,17 @@ Defaults**, then pick what to add:
 
 - **Defaults for some lights**: pick one or more lights and set a brightness,
   a color temperature or both. Leave a value empty to use the one from a group
-  or from the defaults for all lights, or pick it under **No default for** to
-  keep the lights' usual behavior for it. A light group covers the lights in
-  it, so picking the group is enough (see [Behavior](#behavior)). All the
-  lights in an entry share its values, and you can give the entry a name
-  (otherwise it's named after its lights). **When already on** sets what a
-  plain turn-on does to these lights while they're on: **Use group or
-  all-lights setting** (the default), **Reset to defaults**, or **Leave as
-  is**. An entry can set just this.
+  or from the defaults for all lights, or pick it under **Keep last setting
+  for** so the lights come on at whatever they were last set to. A light group
+  covers the lights in it, so picking the group is enough (see
+  [Behavior](#behavior)). All the lights in an entry share its values, and you
+  can give the entry a name (otherwise it's named after its lights). **When
+  already on** sets what happens when these lights are turned on while they're
+  already on: **Same as group or all lights** (the default; the form shows
+  what that means for these lights right now), **Reset to defaults**, or
+  **Leave as is**. An entry can set just this.
 - **Defaults for all lights**: a brightness, a color temperature or both, and
-  **Reset lights that are already on** (off unless you turn it on).
+  **Reset when already on** (off unless you turn it on).
 - **Lights to exclude**: lights, or light groups, that never get defaults.
 
 **Add entry** on the Light Defaults page adds another, **Configure** on an

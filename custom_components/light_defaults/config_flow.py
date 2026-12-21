@@ -34,15 +34,21 @@ from . import (
     CONF_TEMPERATURE,
     DOMAIN,
     VALUES,
+    LightDefaults,
 )
 
-# Form only: the values a set of lights gets `none` for.
+# Form only: the values a set of lights gets `none` for (Keep last setting for).
 CONF_NO_DEFAULT = "no_default"
 
 # When already on, for a set of lights: Reset to defaults and Leave as is store
-# reset_when_on True and False, and Use group or all-lights setting stores
+# reset_when_on True and False, and Same as group or all lights stores
 # nothing, so the lights inherit it.
 INHERIT, RESET, LEAVE = "inherit", "reset", "leave"
+
+# The picker's translation key, by what Same as group or all lights would give
+# the lights (None: it differs between them), so that choice can say so. Option
+# labels don't take placeholders, and this keeps every string in en.json.
+INHERITS = {True: "inherits_reset", False: "inherits_leave", None: "inherits_mixed"}
 
 TITLES = {CONF_ALL: "All lights", CONF_EXCLUDE: "Excluded lights"}
 
@@ -79,15 +85,24 @@ NO_DEFAULT_FIELD = {
     )
 }
 
-RESET_FIELD = {
-    vol.Required(CONF_RESET, default=INHERIT): selector.SelectSelector(
-        selector.SelectSelectorConfig(
-            options=[INHERIT, RESET, LEAVE],
-            mode=selector.SelectSelectorMode.LIST,
-            translation_key=CONF_RESET,
+
+def _reset_field(hass: HomeAssistant, lights: list[str]) -> dict:
+    """When already on, with Same as group or all lights saying what these
+    lights would get from it (with none picked yet, what all lights do)."""
+    defaults: LightDefaults | None = hass.data.get(DOMAIN)
+    # HA doesn't set up the integration to show the first Add form, so with no
+    # YAML and no entries yet there's nothing to inherit.
+    inherited = defaults.inherited_reset(hass, lights) if defaults else False
+    return {
+        vol.Required(CONF_RESET, default=INHERIT): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[INHERIT, RESET, LEAVE],
+                mode=selector.SelectSelectorMode.LIST,
+                translation_key=INHERITS[inherited],
+            )
         )
-    )
-}
+    }
+
 
 # All lights have nothing to inherit from: a toggle, stored only when on.
 ALL_RESET_FIELD = {
@@ -118,8 +133,14 @@ def _lights_field(hass: HomeAssistant, entry_id: str | None = None) -> dict:
     }
 
 
-def _fields(hass: HomeAssistant, kind: str | None, entry_id: str | None = None) -> dict:
-    """The form fields for an entry; kind is its unique ID (None for lights)."""
+def _fields(
+    hass: HomeAssistant,
+    kind: str | None,
+    entry_id: str | None = None,
+    lights: list[str] | None = None,
+) -> dict:
+    """The form fields for an entry; kind is its unique ID (None for lights),
+    and lights are the ones its form holds."""
     if kind == CONF_ALL:
         return {**VALUE_FIELDS, **ALL_RESET_FIELD}
     if kind == CONF_EXCLUDE:
@@ -128,13 +149,13 @@ def _fields(hass: HomeAssistant, kind: str | None, entry_id: str | None = None) 
         **_lights_field(hass, entry_id),
         **VALUE_FIELDS,
         **NO_DEFAULT_FIELD,
-        **RESET_FIELD,
+        **_reset_field(hass, lights or []),
     }
 
 
 def _form_values(kind: str | None, options: Mapping[str, Any]) -> dict[str, Any]:
-    """An entry's options as form values: a `none` value is picked under No
-    default for, with its own field left empty, and a set of lights'
+    """An entry's options as form values: a `none` value is picked under Keep
+    last setting for, with its own field left empty, and a set of lights'
     reset_when_on is its When already on choice."""
     values = {key: value for key, value in options.items() if value is not None}
     values[CONF_NO_DEFAULT] = [
@@ -164,8 +185,8 @@ def _options(
             errors[CONF_ENTITIES] = "already_configured"
     if kind != CONF_EXCLUDE:
         values = {key: round(user_input[key]) for key in VALUES if key in user_input}
-        # A value picked under No default for overrides its slider, since the
-        # form can't disable the slider when the box is ticked.
+        # A value picked under Keep last setting for overrides its slider, since
+        # the form can't disable the slider when the box is ticked.
         values |= dict.fromkeys(user_input.get(CONF_NO_DEFAULT, []))
         # reset_when_on counts as a setting, so an entry can set only that.
         if kind == CONF_ALL:
@@ -213,7 +234,7 @@ class LightDefaultsConfigFlow(ConfigFlow, domain=DOMAIN):
                 vol.Optional(CONF_NAME): selector.TextSelector(),
                 **VALUE_FIELDS,
                 **NO_DEFAULT_FIELD,
-                **RESET_FIELD,
+                **_reset_field(self.hass, (user_input or {}).get(CONF_ENTITIES, [])),
             }
         )
         return self.async_show_form(
@@ -294,10 +315,11 @@ class LightDefaultsOptionsFlow(OptionsFlow):
             ):
                 return self.async_create_entry(data=options)
 
+        lights = (user_input or entry.options).get(CONF_ENTITIES, [])
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(
-                vol.Schema(_fields(self.hass, entry.unique_id, entry.entry_id)),
+                vol.Schema(_fields(self.hass, entry.unique_id, entry.entry_id, lights)),
                 _form_values(entry.unique_id, entry.options)
                 if user_input is None
                 else user_input,

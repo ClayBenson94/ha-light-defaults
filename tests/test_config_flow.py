@@ -16,6 +16,8 @@ from pytest_homeassistant_custom_component.common import (
     setup_test_component_platform,
 )
 
+from custom_components.light_defaults.config_flow import INHERITS
+
 from .recording_light import make_lights
 
 DOMAIN = "light_defaults"
@@ -100,6 +102,15 @@ def shown(result, field: str):
     if key.description and "suggested_value" in key.description:
         return key.description["suggested_value"]
     return key.default()
+
+
+def inherits(result) -> str:
+    """When already on's translation key, whose labels say what Same as group
+    or all lights gives the form's lights."""
+    picker = next(
+        value for key, value in result["data_schema"].schema.items() if key == "reset_when_on"
+    )
+    return picker.config["translation_key"]
 
 
 async def turn_on_again(hass: HomeAssistant, lights, entity_id: str):
@@ -198,7 +209,7 @@ async def test_no_default_for_sets_none(hass, lights):
         "color_temp_kelvin": 4000,
     }
 
-    # No default for anything is a set of lights left alone.
+    # Keeping the last setting for everything leaves a set of lights alone.
     result = await start_flow(hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -621,7 +632,7 @@ async def test_an_entry_can_set_just_when_already_on(hass, lights):
     assert await turn_on_again(hass, lights, "light.color_bulb") == {"brightness": 204}
     assert await turn_on_again(hass, lights, "light.ct_lamp") == {}
 
-    # Off, or Use group or all-lights setting, still needs something else.
+    # Off, or Same as group or all lights, still needs something else.
     result = await hass.config_entries.options.async_init(all_lights.entry_id)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"reset_when_on": False}
@@ -641,6 +652,63 @@ async def test_excluded_lights_have_no_when_already_on(hass, lights):
         await hass.config_entries.flow.async_configure(
             result["flow_id"], {"entities": ["light.dimmer"], "reset_when_on": True}
         )
+
+
+async def test_when_already_on_says_what_the_lights_inherit(hass, lights):
+    # Nothing set up yet, so nothing to inherit.
+    result = await start_flow(hass)
+    assert inherits(result) == "inherits_leave"
+    hass.config_entries.flow.async_abort(result["flow_id"])
+
+    await add_entry(hass, unique_id="all", brightness=50, reset_when_on=True)
+    overhead = await add_entry(hass, "light.overhead", brightness=80, reset_when_on=False)
+    # No lights picked yet: what all lights do.
+    result = await start_flow(hass)
+    assert inherits(result) == "inherits_reset"
+    # Shown again with a light picked: what that light would get, here from
+    # its group.
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"entities": ["light.color_bulb"]}
+    )
+    assert result["errors"] == {"base": "no_defaults"}
+    assert inherits(result) == "inherits_leave"
+    hass.config_entries.flow.async_abort(result["flow_id"])
+
+    # An entry's own setting is left out: the group would get all lights'.
+    result = await hass.config_entries.options.async_init(overhead.entry_id)
+    assert inherits(result) == "inherits_reset"
+    hass.config_entries.options.async_abort(result["flow_id"])
+
+    lamp = await add_entry(hass, "light.ct_lamp", temperature=2700)
+    result = await hass.config_entries.options.async_init(lamp.entry_id)
+    assert inherits(result) == "inherits_leave"
+    hass.config_entries.options.async_abort(result["flow_id"])
+    assert await turn_on_again(hass, lights, "light.ct_lamp") == {}
+
+    # Lights that would get different ones.
+    both = await add_entry(hass, "light.dimmer", "light.color_bulb", brightness=30)
+    result = await hass.config_entries.options.async_init(both.entry_id)
+    assert inherits(result) == "inherits_mixed"
+    hass.config_entries.options.async_abort(result["flow_id"])
+    assert await turn_on_again(hass, lights, "light.dimmer") == {"brightness": 76}
+    assert await turn_on_again(hass, lights, "light.color_bulb") == {}
+
+
+async def test_when_already_on_counts_yaml(hass, lights):
+    yaml_map = {"all": {"reset_when_on": True}, "light.overhead": {"reset_when_on": False}}
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: yaml_map})
+    result = await start_flow(hass)
+    assert inherits(result) == "inherits_reset"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"entities": ["light.ct_lamp"]}
+    )
+    assert inherits(result) == "inherits_leave"
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    # A UI entry for the group replaces its YAML one, so its YAML setting is
+    # left out along with the UI one.
+    overhead = await add_entry(hass, "light.overhead", brightness=80)
+    result = await hass.config_entries.options.async_init(overhead.entry_id)
+    assert inherits(result) == "inherits_reset"
 
 
 async def test_translations_cover_the_flows(hass, lights):
@@ -682,5 +750,10 @@ async def test_translations_cover_when_already_on(hass, lights):
     picker = next(
         value for key, value in result["data_schema"].schema.items() if key == "reset_when_on"
     )
-    labels = strings["selector"][picker.config["translation_key"]]["options"]
-    assert list(labels) == picker.config["options"]
+    # A label set for each thing Same as group or all lights can turn out to
+    # be, with the same choices in the same order.
+    assert set(strings["selector"]) == {"no_default", *INHERITS.values()}
+    for key in INHERITS.values():
+        labels = strings["selector"][key]["options"]
+        assert list(labels) == picker.config["options"]
+        assert labels["inherit"].startswith("Same as group or all lights (")
