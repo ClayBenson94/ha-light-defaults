@@ -55,9 +55,10 @@ Don't change these without asking the owner:
   entry, then the configured groups it's in (through nested groups) from
   smallest to largest, then `all`. Each value is looked up on its own, so a
   light's own temperature can go with its group's brightness. `none` (None in
-  config entries, **No default for** in the UI) counts as setting it, so the
-  light gets no default for it. `reset_when_on` resolves the same way, and its
-  `false` counts as setting it, so one lamp can opt out of its group's `true`.
+  config entries, **Keep last setting for** in the UI) counts as setting it,
+  so the light gets no default for it. `reset_when_on` resolves the same way,
+  and its `false` counts as setting it, so one lamp can opt out of its group's
+  `true`.
 - Excluded lights, and the lights in excluded groups, get nothing, even with
   entries of their own. Excluded in YAML or in the UI counts, and an exclusion
   beats an entry in either place, with a warning.
@@ -140,8 +141,8 @@ empty:
 
 - A set of lights has no unique ID: its lights under `entities` and their
   shared values beside them, plus `reset_when_on` (`true` or `false`, left out
-  for **Use group or all-lights setting**). Its title is the optional name, or
-  its lights' names.
+  for **Same as group or all lights**). Its title is the optional name, or its
+  lights' names.
 - The all lights entry has unique ID `all` and just the values, plus
   `reset_when_on: true` when its toggle is on (off is left out, like 1.3.0
   entries, which have no key and so stay off).
@@ -156,6 +157,15 @@ re-check on submit, for two forms open at once. A listener on
 `entity_registry_updated` (filtered to events with `old_entity_id`) renames the
 light in its entry's `options`, and the update listener does the rest. The
 YAML map isn't touched on renames.
+
+**Same as group or all lights** says in parentheses what it gives the lights
+right now. `LightDefaults.inherited_reset` looks up `reset_when_on` for the
+form's lights with their own entry left out (the configured groups they're
+in, then `all`; with no lights picked yet, `all`), and `_reset_field` picks
+the picker's translation key from it: `inherits_reset`, `inherits_leave`, or
+`inherits_mixed` when the lights differ. Option labels don't take
+placeholders, so the three keys repeat the same options with a different
+first label, and the stored choice is the same whichever one is shown.
 
 The hook is internal API. HA marks light profiles as frozen, so it rarely
 changes, but it's the first thing to check if an HA update breaks the tests.
@@ -206,10 +216,11 @@ change to check before updating HA.
   groups, HA light groups passing the turn-on through, and `reset_when_on`
   (lit lights, inheritance, the `transition` opt-out, plain turn-offs).
 - `tests/test_config_flow.py`: UI setup (the Add entry menu, config and
-  options flows for each kind of entry, **No default for**, **When already
-  on** and **Reset lights that are already on**, a configured light group
-  covering its lights, overlap with YAML, and `en.json` labeling every form
-  field and the When already on choices).
+  options flows for each kind of entry, **Keep last setting for**, **When
+  already on** (and what its first choice says the lights inherit) and
+  **Reset when already on**, a configured light group covering its lights,
+  overlap with YAML, and `en.json` labeling every form field and the When
+  already on choices under each translation key).
 - `tests/test_mqtt_z2m.py`: the MQTT payload a Zigbee2MQTT-style light
   receives, alone and as a member of a configured Z2M group, a Z2M group
   filling in `all` itself, and a lit Z2M group resetting. A bare turn-on is a
@@ -232,6 +243,10 @@ Gotchas:
   its own form step. The options flow's `init` is the lights form and hands
   the other two kinds to its `all` and `exclude` steps, which have their own
   strings in `en.json`.
+- The first Add form can open before `async_setup` runs: to show a flow, HA
+  only sets up the integration's dependencies and imports `config_flow.py`.
+  With no YAML and no entries yet, `hass.data` has no `LightDefaults`, and
+  `_reset_field` treats that as nothing to inherit.
 - `light.turn_on` no longer accepts mired `color_temp` or `kelvin`; only
   `color_temp_kelvin`.
 - `tests/conftest.py` imports `custom_components` at collection time. Without

@@ -172,7 +172,29 @@ class LightDefaults:
             or any(entity_id in _group_lights(hass, group_id) for group_id in excluded)
         ):
             return {}
+        values = self._merge(hass, entity_id)
+        return {key: value for key, value in values.items() if value is not None}
+
+    def inherited_reset(self, hass: HomeAssistant, entity_ids: list[str]) -> bool | None:
+        """The CONF_RESET an entry for these lights gets if it leaves it out:
+        from the configured groups they're in, or all lights. With no lights,
+        all lights'. None if it differs between them."""
+        if not entity_ids:
+            return bool({**self.yaml, **self.entries}.get(CONF_ALL, {}).get(CONF_RESET))
+        found = {
+            bool(self._merge(hass, entity_id, skip=entity_ids).get(CONF_RESET))
+            for entity_id in entity_ids
+        }
+        return found.pop() if len(found) == 1 else None
+
+    def _merge(
+        self, hass: HomeAssistant, entity_id: str, skip: Iterable[str] = ()
+    ) -> dict[str, int | bool | None]:
+        """A light's values and CONF_RESET from all lights, the configured
+        groups it's in and its own entry, leaving out the entries in skip."""
         defaults = {**self.yaml, **self.entries}
+        for key in skip:
+            defaults.pop(key, None)
         groups = sorted(
             (len(lights), group_id)
             for group_id in defaults.keys() - {CONF_ALL}
@@ -180,11 +202,11 @@ class LightDefaults:
         )
         # Least specific first, so later ones win: all lights, the groups from
         # largest to smallest, then the light's own entry. A CONF_RESET of
-        # False gets through the None filter, so it beats a less specific True.
+        # False gets through get's None filter, so it beats a less specific True.
         values: dict[str, int | bool | None] = {}
         for key in (CONF_ALL, *(group_id for _, group_id in reversed(groups)), entity_id):
             values.update(defaults.get(key, {}))
-        return {key: value for key, value in values.items() if value is not None}
+        return values
 
     def warn_overlap(self, keys: Iterable[str] | None = None) -> None:
         """Log what's set up twice, among keys if given: lights (or all lights)
